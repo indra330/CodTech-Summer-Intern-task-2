@@ -1,0 +1,250 @@
+// Real-time Chat App using WebSockets (server + React front-end)
+// ---------------------------------------------------------------
+// This file contains two parts:
+// 1) server.js - a simple Node.js WebSocket server using the 'ws' library
+// 2) App.jsx  - a React component that connects to the server using native WebSocket,
+//               displays message history, and provides a responsive chat UI.
+//
+// Instructions:
+// - Server:
+//   1. Create a new folder `chat-server` and put `server.js` inside.
+//   2. Run `npm init -y` then `npm install ws`.
+//   3. Start server: `node server.js` (default port 8080).
+// - Client (React):
+//   Option A (create-react-app): create a CRA app and replace `src/App.jsx` with the code below.
+//   Option B (single-file demo): use a simple HTML that includes React via CDN and paste the component.
+//
+// NOTE: For production you should add authentication, TLS (wss://), persistence (DB), and rate-limiting.
+
+/* ===== server.js ===== */
+/*
+const WebSocket = require('ws');
+const PORT = process.env.PORT || 8080;
+
+const wss = new WebSocket.Server({ port: PORT });
+console.log(`WebSocket server running on ws://localhost:${PORT}`);
+
+// Keep in-memory history (circular buffer)
+const MAX_HISTORY = 200;
+const history = [];
+
+function broadcast(data, sender = null) {
+  const payload = JSON.stringify(data);
+  wss.clients.forEach(client => {
+    if (client.readyState === WebSocket.OPEN) {
+      // Optional: skip sending back to sender to avoid duplicates in some clients
+      client.send(payload);
+    }
+  });
+}
+
+wss.on('connection', (ws) => {
+  console.log('Client connected');
+
+  // Send recent history to newly connected client
+  ws.send(JSON.stringify({ type: 'history', messages: history }));
+
+  ws.on('message', (message) => {
+    try {
+      const data = JSON.parse(message);
+      if (data.type === 'message') {
+        const msg = {
+          id: Date.now() + '-' + Math.random().toString(36).slice(2,8),
+          user: data.user || 'Anonymous',
+          text: data.text,
+          ts: Date.now()
+        };
+        // store in history
+        history.push(msg);
+        if (history.length > MAX_HISTORY) history.shift();
+
+        // broadcast to all clients
+        broadcast({ type: 'message', message: msg });
+      }
+    } catch (err) {
+      console.error('Invalid message', err);
+    }
+  });
+
+  ws.on('close', () => {
+    console.log('Client disconnected');
+  });
+});
+*/
+
+/* ===== src/App.jsx (React) ===== */
+import React, { useEffect, useRef, useState } from 'react';
+
+// Replace with your server URL if not localhost
+const WS_URL = process.env.REACT_APP_WS_URL || 'ws://localhost:8080';
+
+export default function App() {
+  const [ws, setWs] = useState(null);
+  const [connected, setConnected] = useState(false);
+  const [messages, setMessages] = useState([]); // {id, user, text, ts}
+  const [text, setText] = useState('');
+  const [name, setName] = useState('User' + Math.floor(Math.random() * 1000));
+  const messagesRef = useRef(messages);
+  const bottomRef = useRef(null);
+
+  useEffect(() => { messagesRef.current = messages; }, [messages]);
+
+  useEffect(() => {
+    const socket = new WebSocket(WS_URL);
+
+    socket.addEventListener('open', () => {
+      setConnected(true);
+      console.log('Connected to WebSocket');
+    });
+
+    socket.addEventListener('message', (evt) => {
+      try {
+        const data = JSON.parse(evt.data);
+        if (data.type === 'history') {
+          setMessages(data.messages || []);
+        } else if (data.type === 'message') {
+          setMessages(prev => [...prev, data.message]);
+        }
+      } catch (err) {
+        console.error('Error parsing message', err);
+      }
+    });
+
+    socket.addEventListener('close', () => {
+      setConnected(false);
+      console.log('Disconnected from WebSocket');
+      // Try reconnect after a short delay
+      setTimeout(() => {
+        setWs(new WebSocket(WS_URL));
+      }, 2000);
+    });
+
+    setWs(socket);
+
+    return () => {
+      socket.close();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    // auto-scroll to bottom
+    if (bottomRef.current) bottomRef.current.scrollIntoView({ behavior: 'smooth' });
+  }, [messages]);
+
+  function sendMessage() {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    const payload = { type: 'message', user: name, text: text.trim() };
+    if (!payload.text) return;
+    ws.send(JSON.stringify(payload));
+    setText('');
+  }
+
+  function onEnter(e) {
+    if (e.key === 'Enter') sendMessage();
+  }
+
+  return (
+    <div style={styles.app}>
+      <div style={styles.chatContainer}>
+        <header style={styles.header}>
+          <h2 style={{margin:0}}>Realtime Chat</h2>
+          <div style={styles.status}>{connected ? '● Online' : '○ Offline'}</div>
+        </header>
+
+        <div style={styles.userRow}>
+          <input value={name} onChange={e => setName(e.target.value)} style={styles.nameInput} />
+          <div style={{fontSize:12, color:'#666'}}>Your name</div>
+        </div>
+
+        <div style={styles.messages}>
+          {messages.map(msg => (
+            <div key={msg.id} style={styles.messageItem}>
+              <div style={styles.msgHeader}>
+                <strong>{msg.user}</strong>
+                <span style={styles.ts}>{new Date(msg.ts).toLocaleTimeString()}</span>
+              </div>
+              <div style={styles.msgText}>{msg.text}</div>
+            </div>
+          ))}
+          <div ref={bottomRef} />
+        </div>
+
+        <div style={styles.composer}>
+          <input
+            placeholder="Type a message and press Enter"
+            value={text}
+            onChange={e => setText(e.target.value)}
+            onKeyDown={onEnter}
+            style={styles.textInput}
+            aria-label="Message input"
+          />
+          <button onClick={sendMessage} style={styles.sendBtn}>Send</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ===== Inline styles (simple and responsive) ===== */
+const styles = {
+  app: {
+    display: 'flex',
+    justifyContent: 'center',
+    alignItems: 'center',
+    minHeight: '100vh',
+    padding: 16,
+    background: '#f7f2ea'
+  },
+  chatContainer: {
+    width: '100%',
+    maxWidth: 720,
+    height: '80vh',
+    background: '#fff',
+    borderRadius: 12,
+    boxShadow: '0 8px 24px rgba(0,0,0,0.08)',
+    display: 'flex',
+    flexDirection: 'column',
+    overflow: 'hidden'
+  },
+  header: {
+    padding: '12px 16px',
+    borderBottom: '1px solid #eee',
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'center'
+  },
+  status: { fontSize: 12, color: '#2a9d8f' },
+  userRow: { padding: '10px 16px', display: 'flex', alignItems: 'center', gap: 12 },
+  nameInput: { padding: 8, borderRadius: 8, border: '1px solid #ddd', flex: 1 },
+  messages: { flex: 1, padding: 16, overflowY: 'auto', background: '#f9f9f9' },
+  messageItem: { marginBottom: 12, padding: 10, borderRadius: 8, background: '#fff', boxShadow: '0 1px 2px rgba(0,0,0,0.03)' },
+  msgHeader: { display: 'flex', justifyContent: 'space-between', marginBottom: 6 },
+  ts: { fontSize: 11, color: '#999' },
+  msgText: { fontSize: 14, color: '#333' },
+  composer: { padding: 12, borderTop: '1px solid #eee', display: 'flex', gap: 8 },
+  textInput: { flex: 1, padding: 10, borderRadius: 8, border: '1px solid #ddd' },
+  sendBtn: { padding: '10px 14px', borderRadius: 8, border: 'none', cursor: 'pointer', background: '#264653', color: '#fff' }
+};
+
+/* ===== Quick demo HTML (if not using CRA) =====
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Realtime Chat Demo</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <!-- React + ReactDOM from CDN (not for production) -->
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script type="module">
+      import App from './App.jsx';
+      const root = ReactDOM.createRoot(document.getElementById('root'));
+      root.render(React.createElement(App));
+    </script>
+  </body>
+</html>
+*/
